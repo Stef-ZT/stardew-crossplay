@@ -1,0 +1,9 @@
+{
+  "Name": "Stardew Crossplay",
+  "Author": "Stef-ZT",
+  "Version": "0.1.0",
+  "Description": "Co-op between PC, Switch (ldn_mitm) and PS4 (GoldHEN plugin): consoles' farms show up in Co-op > Join, and consoles can join your hosted farm.",
+  "UniqueID": "StefZT.StardewCrossplay",
+  "EntryDll": "StardewCrossplay.dll",
+  "MinimumApiVersion": "4.0.0"
+}
