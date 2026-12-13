@@ -1,30 +1,31 @@
 # Stardew Crossplay
 
-Co-op in Stardew Valley between **PC, Nintendo Switch and PS4**, on one home network. Any of them can host,
-the others join from the normal Co-op menu.
+Play Stardew Valley co-op between **PC, Nintendo Switch and PS4** on your home network. Any of the three can host a
+farm, and the others join it from the normal Co-op menu.
 
-As of now, the Switch and the PS4 need to be homebrew-enabled.
+At the moment, the Switch and the PS4 need to be modded (homebrew-enabled).
 
 - **PC:** a SMAPI mod with a small bridge program.
-- **Switch:** no mod on the Switch; it needs [ldn_mitm](https://github.com/DefenderOfHyrule/ldn_mitm), which turns
-  local wireless play into LAN play.
+- **Switch:** the game itself is not modded. The Switch only needs
+  [ldn_mitm](https://github.com/DefenderOfHyrule/ldn_mitm), which turns local wireless play into network play.
 - **PS4:** a [GoldHEN](https://github.com/GoldHEN/GoldHEN) plugin.
 
-**Planned (work in progress):** play with an unmodified Switch over its normal local wireless, without ldn_mitm,
-through a small extra device next to the PC such as a Raspberry Pi or an ESP32.
+**Planned (work in progress):** joining from an unmodded Switch over its normal local wireless, without ldn_mitm. This
+will need a small extra device next to the PC, such as a Raspberry Pi or an ESP32.
 
 Version 0.1.0 (beta).
 
 ## Requirements
 
-Any two of the three devices are enough (PC + Switch, PC + PS4 or Switch + PS4), and all three can
-play together. For each device you use:
+You don't need all three devices. Any two work (PC and Switch, PC and PS4, or Switch and PS4), and all three can
+also play together. Each device you want to use needs the following:
 
-- **The PC:** Windows, Stardew Valley 1.6.15 (tested with GOG) and [SMAPI](https://smapi.io) 4.5.2 or newer.
-- **The Switch:** Atmosphère with ldn_mitm (tested: [DefenderOfHyrule's ldn_mitm](https://github.com/DefenderOfHyrule/ldn_mitm) 1.22.0 with ldnmitm_config
-  2.2.0); Stardew Valley 1.6.15.13.
-- **The PS4:** GoldHEN; Stardew Valley 1.66 (tested with the European version, CUSA26625).
-- **All devices on the same network.**
+- **PC:** Windows, Stardew Valley 1.6.15 (tested with the GOG version) and [SMAPI](https://smapi.io) 4.5.2 or newer.
+- **Switch:** Atmosphère with ldn_mitm, and Stardew Valley 1.6.15.13. Tested with
+  [DefenderOfHyrule's ldn_mitm](https://github.com/DefenderOfHyrule/ldn_mitm) 1.22.0 and ldnmitm_config 2.2.0.
+- **PS4:** GoldHEN, and Stardew Valley 1.66. Tested with the European version (CUSA26625).
+
+All devices must be connected to the same network.
 
 ## Setup
 
@@ -32,56 +33,60 @@ play together. For each device you use:
 
 1. Install SMAPI.
 2. Download `StardewCrossplay-0.1.0.zip` from [Releases](../../releases) and unzip it into the game's `Mods` folder.
-   It includes everything the bridge needs (a bundled Python for Windows); nothing else to install.
-3. Allow the bridge through the Windows firewall (once, in an administrator PowerShell):
+   The download already includes Python, so you don't need to install anything else.
+3. Allow the bridge through the Windows firewall. Open PowerShell as administrator and run these two commands once:
    ```
    New-NetFirewallRule -DisplayName "Stardew Crossplay UDP" -Direction Inbound -Protocol UDP -LocalPort 11452,12345,24645 -Action Allow
    New-NetFirewallRule -DisplayName "Stardew Crossplay TCP" -Direction Inbound -Protocol TCP -LocalPort 11452,24645 -Action Allow
    ```
-4. Start the game through SMAPI: run `StardewModdingAPI.exe` in the game folder. The mod starts the bridge by itself.
+4. Start the game with `StardewModdingAPI.exe` in the game folder. The mod starts the bridge automatically.
 
-The download is for Windows. On macOS or Linux the mod would use an installed Python 3 with
-`pip install cryptography zstandard`; that is untested.
+The download is made for Windows. On macOS or Linux, the mod would need Python 3 installed, plus
+`pip install cryptography zstandard`. This has not been tested.
 
 ### Switch
 
-1. Install [ldn_mitm](https://github.com/DefenderOfHyrule/ldn_mitm) on the Switch, the release that matches your Atmosphère version (tested: 1.22.0).
-   Other ldn_mitm builds should work too, as long as they run on your firmware.
-2. Turn on ldn_mitm's LAN mode (its overlay or config app) and connect the Switch to the same network as the PC.
+1. Install [ldn_mitm](https://github.com/DefenderOfHyrule/ldn_mitm) on the Switch. Pick the release that matches your
+   Atmosphère version. Version 1.22.0 was tested, but other ldn_mitm versions should work too if they run on your
+   firmware.
+2. Turn on LAN mode in ldn_mitm (in its overlay or its config app), and connect the Switch to the same network as
+   the PC.
 
 ### PS4
 
-1. Connect the PS4, running GoldHEN, to the same network as the other devices.
-2. Turn on GoldHEN's plugin loader: open **GoldHEN > Plugin Settings** and turn on **Enable Plugins Loader**.
-3. Copy files to the PS4 over FTP: open **GoldHEN > Servers Settings** and turn on **Enable FTP Server**, then connect
-   with an FTP program (for example FileZilla) to the PS4's IP address on port **2121**.
-4. Upload `svbridge.prx` from [Releases](../../releases) into the folder `/data/GoldHEN/plugins/` (create it if it's
-   missing).
-5. In `/data/GoldHEN/plugins.ini` (create it if it's missing), add these two lines, which load the plugin for
-   Stardew Valley:
+1. Start GoldHEN and connect the PS4 to the same network as the other devices.
+2. Turn on the plugin loader: open **GoldHEN > Plugin Settings** and turn on **Enable Plugins Loader**.
+3. Turn on the FTP server: open **GoldHEN > Servers Settings** and turn on **Enable FTP Server**. Then connect to the
+   PS4 with an FTP program (for example FileZilla), using the PS4's IP address and port **2121**.
+4. Download `svbridge.prx` from [Releases](../../releases) and upload it to the folder `/data/GoldHEN/plugins/`.
+   Create the folder if it doesn't exist.
+5. Open the file `/data/GoldHEN/plugins.ini` (create it if it doesn't exist) and add these two lines. They tell
+   GoldHEN to load the plugin for Stardew Valley:
    ```
    [CUSA26625]
    /data/GoldHEN/plugins/svbridge.prx
    ```
-   `CUSA26625` is the European version, the one tested. For another region, use that version's title ID instead.
-6. Close Stardew Valley completely and start it again. A notice "Stardew Crossplay" shows that the plugin is loaded.
-   It finds the PC and the Switches on the network by itself; nothing to set up.
+   `CUSA26625` is the European version, which is the one that was tested. If you have a different region, use the
+   title ID of your version instead.
+6. Close Stardew Valley completely and start it again. A "Stardew Crossplay" notice appears when the plugin is
+   loaded. The plugin finds the PC and the Switch on the network automatically, so there is nothing else to set up.
 
 ## Play
 
-- **Host** as usual (Co-op > Host). The farm shows up in the other devices' Co-op > Join lists.
-- **Join** from Co-op > Join. Console farms are listed as `[NSW] name` and `[PS4] name`.
+- **To host,** start a farm as usual with Co-op > Host. It appears in the Co-op > Join list on the other devices.
+- **To join,** open Co-op > Join. Farms hosted on a console are shown as `[NSW] name` (Switch) or `[PS4] name`.
 - The Switch and the PS4 can also play together without the PC.
 
 ## Configuration
 
-The mod's settings are in `Mods/StardewCrossplay/config.json` (created at the first start):
+The mod creates its settings file, `Mods/StardewCrossplay/config.json`, the first time it runs. It has these settings:
 
-- `HostForSwitch` (default `true`): farms the PC hosts use the Switch's data layout, which the consoles need to join.
-  PC players without this mod can't join such a farm; set it to `false` to host for them instead.
-- `SwitchIp` (default empty): the Switch's IP address, for when it isn't found on the network by itself.
-- `Debug` (default `false`): records every packet and message next to the bridge, for bug reports.
-- `Python` (default `python`): the Python to use when the bundled one is missing (macOS, Linux).
+- `HostForSwitch` (default `true`): when the PC hosts, the farm uses the data format of the Switch version, because
+  the consoles need it to join. PC players who don't have this mod can't join such a farm. If you want to host for
+  them instead, set this to `false`.
+- `SwitchIp` (default empty): the Switch's IP address. You only need this if the mod can't find the Switch on its own.
+- `Debug` (default `false`): records all network traffic to files next to the bridge. Useful for bug reports.
+- `Python` (default `python`): which Python to use when the bundled one is missing, for example on macOS or Linux.
 
 ## Known issues
 
@@ -89,53 +94,55 @@ The mod's settings are in `Mods/StardewCrossplay/config.json` (created at the fi
 
 ## Troubleshooting
 
-- **A farm doesn't show up, or joining fails:** almost always the Windows firewall. Check the rules from the PC
-  setup. The bridge uses UDP 11452, 12345 and 24645 and TCP 11452 and 24645. If another program on the PC already
-  uses one of these ports, the bridge can't use it: close that program.
-- **Logs on the PC:** the bridge writes `Mods/StardewCrossplay/bridge.log`; SMAPI's log is
+- **A farm doesn't show up, or joining fails:** this is almost always the Windows firewall. Check that you added the
+  firewall rules from the PC setup. The bridge uses UDP ports 11452, 12345 and 24645, and TCP ports 11452 and 24645.
+  If another program on the PC already uses one of these ports, the bridge can't use it. Close that program.
+- **Logs on the PC:** the bridge writes its log to `Mods/StardewCrossplay/bridge.log`. SMAPI's log is at
   `%AppData%\StardewValley\ErrorLogs\SMAPI-latest.txt`.
-- **Log on the PS4:** `/data/svbridge.log` (over FTP).
-- **The Switch doesn't see farms:** check that ldn_mitm's LAN mode is on and the Switch is on the same network.
+- **Log on the PS4:** the plugin writes its log to `/data/svbridge.log`. You can download it over FTP.
+- **The Switch doesn't see any farms:** check that LAN mode is turned on in ldn_mitm, and that the Switch is on the
+  same network as the other devices.
 
-Questions or bugs: open an issue.
+If you have questions or find a bug, please open an issue.
 
 ## Uninstall
 
-- **The PC:** delete the `Mods/StardewCrossplay` folder, and the two firewall rules
-  (`Remove-NetFirewallRule -DisplayName "Stardew Crossplay*"` in an administrator PowerShell).
-- **The PS4:** delete `svbridge.prx` and its two lines in `/data/GoldHEN/plugins.ini`.
+- **PC:** delete the `Mods/StardewCrossplay` folder. To remove the firewall rules, open PowerShell as administrator
+  and run `Remove-NetFirewallRule -DisplayName "Stardew Crossplay*"`.
+- **PS4:** delete `svbridge.prx` and remove its two lines from `/data/GoldHEN/plugins.ini`.
 
 ## Build
 
-- **PC mod:** .NET 6 SDK. Copy `StardewModdingAPI.dll`, and from `smapi-internal/` the files `0Harmony.dll`,
-  `MonoMod.Common.dll` and `SMAPI.Toolkit.CoreInterfaces.dll`, into `pc/mod/refs/`, then in `pc/mod`:
-  `dotnet build -c Release -p:GameDir="<game folder>"`. The mod folder holds:
+- **PC mod:** you need the .NET 6 SDK. Copy `StardewModdingAPI.dll` and these files from `smapi-internal/` into
+  `pc/mod/refs/`: `0Harmony.dll`, `MonoMod.Common.dll` and `SMAPI.Toolkit.CoreInterfaces.dll`. Then run this in
+  `pc/mod`: `dotnet build -c Release -p:GameDir="<game folder>"`. The finished mod folder contains:
   - `StardewCrossplay.dll` and `manifest.json`
-  - `bridge/`: the `pc/bridge` folder
-  - `bridge/python/` (Windows): the [embeddable Python](https://www.python.org/downloads/windows/) 3.12.10, with the
-    win_amd64 wheels of cryptography, cffi, pycparser and zstandard unpacked into `site-packages/`, and
-    `python312._pth` listing `python312.zip`, `.`, `site-packages` and `..`
-- **PS4 plugin:** Linux, [zig](https://ziglang.org) 0.14.1, the
+  - `bridge/`, which is a copy of the `pc/bridge` folder
+  - `bridge/python/` (Windows only): the [embeddable Python](https://www.python.org/downloads/windows/) 3.12.10. The
+    win_amd64 wheels of cryptography, cffi, pycparser and zstandard are unpacked into its `site-packages/` folder,
+    and its `python312._pth` file lists `python312.zip`, `.`, `site-packages` and `..`
+- **PS4 plugin:** you need Linux, [zig](https://ziglang.org) 0.14.1, the
   [OpenOrbis toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) v0.5.4,
   [GoldHEN_Plugins_SDK](https://github.com/GoldHEN/GoldHEN_Plugins_SDK) and
-  [GoldHEN_Plugins_Repository](https://github.com/GoldHEN/GoldHEN_Plugins_Repository) (paths in `ps4/env.sh`).
-  Run `ps4/build_sdk.sh` once, then `ps4/build_plugin.sh`.
+  [GoldHEN_Plugins_Repository](https://github.com/GoldHEN/GoldHEN_Plugins_Repository). Set their paths in
+  `ps4/env.sh`. Then run `ps4/build_sdk.sh` once, and `ps4/build_plugin.sh` to build the plugin.
 
 ## Credits
 
 Made by Stef-ZT with Claude Code.
 
-- [pokeldn](https://github.com/Decryptu/pokeldn) (forked from
+- [pokeldn](https://github.com/Decryptu/pokeldn), a fork of
   [MercuryEnigma/frlg-ldn-trade](https://github.com/MercuryEnigma/frlg-ldn-trade) and
-  [tornadus/frlg-ldn-trade](https://github.com/tornadus/frlg-ldn-trade)): the LDN and Pia code the bridge builds on.
-- [kinnay](https://github.com/kinnay): the [LDN library](https://github.com/kinnay/LDN) and the
+  [tornadus/frlg-ldn-trade](https://github.com/tornadus/frlg-ldn-trade). The bridge's LDN and Pia code is based on it.
+- [kinnay](https://github.com/kinnay), for the [LDN library](https://github.com/kinnay/LDN) and the
   [NintendoClients wiki](https://github.com/kinnay/NintendoClients/wiki).
-- [ldn_mitm](https://github.com/spacemeowx2/ldn_mitm) and [DefenderOfHyrule's builds](https://github.com/DefenderOfHyrule/ldn_mitm), [SMAPI](https://smapi.io), [Python](https://www.python.org),
-  [GoldHEN](https://github.com/GoldHEN/GoldHEN) and the [OpenOrbis toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain).
+- [ldn_mitm](https://github.com/spacemeowx2/ldn_mitm) and [DefenderOfHyrule's builds](https://github.com/DefenderOfHyrule/ldn_mitm),
+  [SMAPI](https://smapi.io), [Python](https://www.python.org), [GoldHEN](https://github.com/GoldHEN/GoldHEN) and the
+  [OpenOrbis toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain).
 
-This is an unofficial fan project. It isn't affiliated with or endorsed by the makers of the game or the consoles.
+This is an unofficial fan project. It is not affiliated with or endorsed by the makers of the game or the consoles.
 You need your own copy of the game on every device.
 
 ## License
 
-GNU AGPL-3.0, see `LICENSE`.
+GNU AGPL-3.0. See `LICENSE` for details.
