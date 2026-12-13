@@ -24,7 +24,7 @@ play together. For each device you use:
 - **The Switch:** Atmosphère with ldn_mitm (tested: [DefenderOfHyrule's ldn_mitm](https://github.com/DefenderOfHyrule/ldn_mitm) 1.22.0 with ldnmitm_config
   2.2.0); Stardew Valley 1.6.15.13.
 - **The PS4:** GoldHEN; Stardew Valley 1.66 (tested with the European version, CUSA26625).
-- **All devices on the same network.** Online play (over the internet) isn't supported.
+- **All devices on the same network.**
 
 ## Setup
 
