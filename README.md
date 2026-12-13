@@ -85,7 +85,7 @@ The mod's settings are in `Mods/StardewCrossplay/config.json` (created at the fi
 
 ## Known issues
 
-- When the PS4 hosts, only one Switch can join (PC players aren't limited).
+- A farm hosted on the PS4 can have only one Switch player. More PC players can still join.
 
 ## Troubleshooting
 
