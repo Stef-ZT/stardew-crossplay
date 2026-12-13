@@ -90,8 +90,8 @@ The mod's settings are in `Mods/StardewCrossplay/config.json` (created at the fi
 ## Troubleshooting
 
 - **A farm doesn't show up, or joining fails:** almost always the Windows firewall. Check the rules from the PC
-  setup. The bridge uses UDP 11452, 12345 and 24645 and TCP 11452 and 24645; another program on one of these ports
-  gets in the way too.
+  setup. The bridge uses UDP 11452, 12345 and 24645 and TCP 11452 and 24645. If another program on the PC already
+  uses one of these ports, the bridge can't use it: close that program.
 - **Logs on the PC:** the bridge writes `Mods/StardewCrossplay/bridge.log`; SMAPI's log is
   `%AppData%\StardewValley\ErrorLogs\SMAPI-latest.txt`.
 - **Log on the PS4:** `/data/svbridge.log` (over FTP).
