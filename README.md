@@ -38,7 +38,7 @@ play together. For each device you use:
    New-NetFirewallRule -DisplayName "Stardew Crossplay UDP" -Direction Inbound -Protocol UDP -LocalPort 11452,12345,24645 -Action Allow
    New-NetFirewallRule -DisplayName "Stardew Crossplay TCP" -Direction Inbound -Protocol TCP -LocalPort 11452,24645 -Action Allow
    ```
-4. Start the game through SMAPI. The mod starts the bridge by itself.
+4. Start the game through SMAPI: run `StardewModdingAPI.exe` in the game folder. The mod starts the bridge by itself.
 
 The download is for Windows. On macOS or Linux the mod would use an installed Python 3 with
 `pip install cryptography zstandard`; that is untested.
