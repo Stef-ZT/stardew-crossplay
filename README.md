@@ -129,7 +129,7 @@ If you have questions or find a bug, please open an issue.
 
 ## Credits
 
-Made by Stef-ZT with Claude Code.
+Made by Stef-ZT with [Claude Code](https://claude.com/claude-code) (Anthropic).
 
 - [pokeldn](https://github.com/Decryptu/pokeldn), a fork of
   [MercuryEnigma/frlg-ldn-trade](https://github.com/MercuryEnigma/frlg-ldn-trade) and
