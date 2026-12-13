@@ -51,6 +51,8 @@ The download is made for Windows. On macOS or Linux, the mod would need Python 3
    firmware.
 2. Turn on LAN mode in ldn_mitm (in its overlay or its config app), and connect the Switch to the same network as
    the PC.
+3. In Stardew Valley's Co-op menu, choose **Local Communication**, not Online Communication. Online Communication
+   needs a Nintendo Account login and doesn't work with this mod.
 
 ### PS4
 
