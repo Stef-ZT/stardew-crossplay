@@ -3,17 +3,17 @@
 Play Stardew Valley co-op between **PC, Nintendo Switch and PS4** on your home network. Any of the three can host a
 farm, and the others join it from the normal Co-op menu.
 
-At the moment, the Switch and the PS4 need to be modded (homebrew-enabled).
+The PS4 needs to be modded (homebrew-enabled). The Switch too, unless you use a Raspberry Pi.
 
 - **PC:** a SMAPI mod with a small bridge program.
-- **Switch:** the game itself is not modded. The Switch only needs
-  [ldn_mitm](https://github.com/DefenderOfHyrule/ldn_mitm), which turns local wireless play into network play.
+- **Switch:** the game itself is not modded. You have two options:
+  - **ldn_mitm:** a homebrew-enabled Switch runs [ldn_mitm](https://github.com/DefenderOfHyrule/ldn_mitm), which turns
+    local wireless play into network play.
+  - **Raspberry Pi:** the Switch stays completely unmodded and plays over its normal local wireless with a Raspberry
+    Pi 3 Model B next to it. This works for Switch 1 and Switch 2.
 - **PS4:** a [GoldHEN](https://github.com/GoldHEN/GoldHEN) plugin.
 
-**Planned (work in progress):** joining from an unmodded Switch over its normal local wireless, without ldn_mitm. This
-will need a small extra device next to the PC, such as a Raspberry Pi or an ESP32.
-
-Version 0.1.0 (beta).
+Version 0.2.0 (beta).
 
 ## Requirements
 
@@ -21,18 +21,22 @@ You don't need all three devices. Any two work (PC and Switch, PC and PS4, or Sw
 also play together. Each device you want to use needs the following:
 
 - **PC:** Windows, Stardew Valley 1.6.15 (tested with the GOG version) and [SMAPI](https://smapi.io) 4.5.2 or newer.
-- **Switch:** Atmosphère with ldn_mitm, and Stardew Valley 1.6.15.13. Tested with
+- **Switch:** Stardew Valley 1.6.15.13, and either Atmosphère with ldn_mitm or a Raspberry Pi. Tested with
   [DefenderOfHyrule's ldn_mitm](https://github.com/DefenderOfHyrule/ldn_mitm) 1.22.0 and ldnmitm_config 2.2.0.
+- **Raspberry Pi** (only for an unmodded Switch): a Raspberry Pi 3 Model B (other models have a different Wi-Fi chip
+  and don't work as of right now), a microSD card of 8 GB or more, its power supply, an Ethernet cable to your
+  router, and `prod.keys` dumped from your own Switch.
 - **PS4:** GoldHEN, and Stardew Valley 1.66. Tested with the European version (CUSA26625).
 
-All devices must be connected to the same network.
+All devices must be connected to the same network. The Raspberry Pi must be connected by cable, because its Wi-Fi is
+busy talking to the Switch consoles.
 
 ## Setup
 
 ### PC
 
 1. Install SMAPI.
-2. Download `StardewCrossplay-0.1.0.zip` from [Releases](../../releases) and unzip it into the game's `Mods` folder.
+2. Download `StardewCrossplay-0.2.0.zip` from [Releases](../../releases) and unzip it into the game's `Mods` folder.
    The download already includes Python, so you don't need to install anything else.
 3. Allow the bridge through the Windows firewall. Open PowerShell as administrator and run these two commands once:
    ```
@@ -53,6 +57,21 @@ The download is made for Windows. On macOS or Linux, the mod would need Python 3
    the PC.
 3. In Stardew Valley's Co-op menu, choose **Local Communication**, not Online Communication. Online Communication
    needs a Nintendo Account login and doesn't work with this mod.
+
+### Switch (unmodded) + Switch 2
+
+Only if your Switch doesn't use ldn_mitm.
+
+1. Download `stardew-pi-20261215.img.xz` from [Releases](../../releases) and write it to the microSD card with
+   [Raspberry Pi Imager](https://www.raspberrypi.com/software/) (*Choose OS* > *Use custom*).
+2. When the card is written, Windows shows a drive called **bootfs**. Copy your `prod.keys` onto it.
+3. Put the card in the Pi, connect the Ethernet cable, then the power. The first start takes about two minutes.
+4. Open **http://stardew-pi.local:1970** in a browser. The status page shows who is hosting and who plays through
+   the Pi. If it says *prod.keys missing*, repeat step 2.
+5. Keep the Pi within a few metres of the Switch. In Stardew Valley's Co-op menu, choose **Local Communication**.
+
+When the PC or the PS4 hosts, several Switch consoles can join through the Pi. When a Switch hosts, only the PC or
+only the PS4 can join through the Pi, not both.
 
 ### PS4
 
@@ -92,7 +111,14 @@ The mod creates its settings file, `Mods/StardewCrossplay/config.json`, the firs
 
 ## Known issues
 
-- A farm hosted on the PS4 can have only one Switch console. More PC players can still join.
+- A farm hosted on the PS4 can have only one Switch with ldn_mitm. More Switch consoles can join through a Raspberry
+  Pi, and more PC players can still join.
+- **Raspberry Pi, not working yet:** when a Switch hosts and the PC or the PS4 plays through the Pi, a second Switch
+  joining ends the session after about 45 seconds.
+- **Raspberry Pi:** a Switch that joins while another console is still loading in is sometimes sent back to the menu.
+  Join again once the other one is in.
+- **Raspberry Pi:** a farm hosted on the PS4 may only show up on the Switch after pressing *Refresh*.
+- **Raspberry Pi:** don't update its kernel. The patched Wi-Fi driver only works with the kernel in the image.
 
 ## Troubleshooting
 
@@ -104,6 +130,7 @@ The mod creates its settings file, `Mods/StardewCrossplay/config.json`, the firs
 - **Log on the PS4:** the plugin writes its log to `/data/svbridge.log`. You can download it over FTP.
 - **The Switch doesn't see any farms:** check that LAN mode is turned on in ldn_mitm, and that the Switch is on the
   same network as the other devices.
+- **Raspberry Pi:** its status page at http://stardew-pi.local:1970 shows a recent log.
 
 If you have questions or find a bug, please open an issue.
 
@@ -128,6 +155,9 @@ If you have questions or find a bug, please open an issue.
   [GoldHEN_Plugins_SDK](https://github.com/GoldHEN/GoldHEN_Plugins_SDK) and
   [GoldHEN_Plugins_Repository](https://github.com/GoldHEN/GoldHEN_Plugins_Repository). Set their paths in
   `ps4/env.sh`. Then run `ps4/build_sdk.sh` once, and `ps4/build_plugin.sh` to build the plugin.
+- **Raspberry Pi:** run `pi/build_image.sh` on any 64-bit Raspberry Pi to build the SD card image, or
+  `pi/install.sh` on your own Raspberry Pi 3 Model B with Raspberry Pi OS Lite (64-bit) to install it there.
+  `pi/driver/` holds the patched Wi-Fi driver (`brcmfmac-nexmon.patch`) and the nexmon firmware (with `nodeauth.c`).
 
 ## Credits
 
@@ -141,6 +171,8 @@ Made by Stef-ZT with [Claude Code](https://claude.com/claude-code) (Anthropic).
 - [ldn_mitm](https://github.com/spacemeowx2/ldn_mitm) and [DefenderOfHyrule's builds](https://github.com/DefenderOfHyrule/ldn_mitm),
   [SMAPI](https://smapi.io), [Python](https://www.python.org), [GoldHEN](https://github.com/GoldHEN/GoldHEN) and the
   [OpenOrbis toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain).
+- [nexmon](https://github.com/seemoo-lab/nexmon) (seemoo-lab), the Wi-Fi firmware patching framework the Raspberry Pi
+  part is built on.
 
 This is an unofficial fan project. It is not affiliated with or endorsed by the makers of the game or the consoles.
 You need your own copy of the game on every device.

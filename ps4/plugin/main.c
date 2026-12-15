@@ -22,7 +22,7 @@
 attr_public const char *g_pluginName = "svbridge";
 attr_public const char *g_pluginDesc = "Stardew Crossplay — PC Switch PS4 — by Stef-ZT";
 attr_public const char *g_pluginAuth = "Stef-ZT";
-attr_public uint32_t g_pluginVersion = 0x00000400;
+attr_public uint32_t g_pluginVersion = 0x00000200;   // release 2
 
 #define PC_PORT 24645
 #define ROOM_ID 0x5344ULL
@@ -51,6 +51,7 @@ void svlog(const char *fmt, ...) {
 // ------------------------------------------------------------------ fake objects (opaque to the C# side)
 typedef struct { uint64_t account; uint16_t id; char name[17]; volatile int active; } Member;
 static Member M_host, M_me, M_guest[MAX_GUESTS];   // C# gets &M_x as the CSRoomMember instance
+static volatile int g_pi_sock[MAX_GUESTS];          // host mode: a Stardew Pi guest's connection, or -1
 static uint8_t o_info[64], o_info_sw[64], o_room[64];
 static void *(*game_malloc)(size_t);   // libc.prx malloc: the C# side FreeHGlobal()s the search list
 static volatile int g_hosting;         // Create .. Leave
@@ -99,7 +100,7 @@ static void push_event(int kind, const Member *m) {
 
 static void drop_guests(void) {   // host mode: the PC link is gone, so are its guests (not the Switch's)
     for (int i = 0; i < SW_SLOT; i++)
-        if (M_guest[i].active) { M_guest[i].active = 0; push_event(EV_LEFT, &M_guest[i]); }
+        if (M_guest[i].active && g_pi_sock[i] < 0) { M_guest[i].active = 0; push_event(EV_LEFT, &M_guest[i]); }
 }
 
 // ------------------------------------------------------------------ TCP link to the PC
@@ -267,6 +268,75 @@ void sw_guest(int arrived, const char *name) {
 }
 void sw_lost(void) {   // never sw_stop() here: this runs on sw.c's own thread
     if (g_in_room && g_sw_room) { g_in_room = 0; push_event(EV_ROOM_DESTROYED, &M_host); }
+}
+
+// ------------------------------------------------------------------ Stardew Pi guests (host mode)
+// The Pi connects like to the PC bridge's guest port: 0xFF'PI <name>', 0xFF'JOIN', then game frames
+// (int32 LE length + bytes) both ways, one connection per Switch it carries.
+#define PI_FIRST 4   // Pi guests take slots 6..4: the PC hub numbers its guests from 0, SW_SLOT is the modded Switch
+// shortcut: a PC hub with more than 4 guests would share slots with Pi guests; split the range if that ever happens
+static int pi_send(int s, const uint8_t *d, uint32_t n) {   // only the game thread sends to a Pi guest
+    if (sceNetSend(s, &n, 4, 0) != 4) return 0;
+    for (uint32_t off = 0; off < n;) {
+        int r = sceNetSend(s, d + off, n - off, 0);
+        if (r <= 0) return 0;
+        off += r;
+    }
+    return 1;
+}
+
+static void *pi_guest(void *arg) {
+    int s = (int)(intptr_t)arg, slot = -1;
+    char name[17] = "Switch";
+    uint32_t n;
+    while (recv_all(s, &n, 4) && n <= 16 * 1024 * 1024) {
+        uint8_t *d = malloc(n + 1);
+        if (!d || !recv_all(s, d, n)) { free(d); break; }
+        d[n] = 0;
+        if (n > 4 && !memcmp(d, "\xffPI ", 4)) snprintf(name, sizeof name, "%.16s", (char *)d + 4);
+        else if (n == 5 && !memcmp(d, "\xffJOIN", 5) && slot < 0) {
+            scePthreadMutexLock(&g_linklock);
+            for (int i = SW_SLOT - 1; i >= PI_FIRST && slot < 0; i--)
+                if (!M_guest[i].active && g_pi_sock[i] < 0) slot = i;
+            if (slot >= 0 && g_hosting) {
+                g_pi_sock[slot] = s;
+                snprintf(M_guest[slot].name, sizeof M_guest[slot].name, "%s", name);
+                M_guest[slot].active = 1;
+            } else slot = -1;
+            scePthreadMutexUnlock(&g_linklock);
+            if (slot < 0) { svlog("Pi guest %s: no free slot\n", name); free(d); break; }
+            svlog("Pi guest %d (%s) arrived\n", slot, name);
+            push_event(EV_JOINED, &M_guest[slot]);
+        } else if (slot >= 0 && d[0] != 0xff) enqueue((uint8_t)slot, d, n);
+        free(d);
+    }
+    if (slot >= 0) {
+        g_pi_sock[slot] = -1;
+        svlog("Pi guest %d (%s) left\n", slot, name);
+        if (M_guest[slot].active) { M_guest[slot].active = 0; push_event(EV_LEFT, &M_guest[slot]); }
+    }
+    sceNetSocketClose(s);
+    return 0;
+}
+
+static void *pi_listen(void *arg) {
+    int l = sceNetSocket("svbridge_pil", ORBIS_NET_AF_INET, ORBIS_NET_SOCK_STREAM, 0), one = 1;
+    sceNetSetsockopt(l, 0xffff, 0x0004 /* SO_REUSEADDR */, &one, sizeof one);
+    SockIn a; memset(&a, 0, sizeof a);
+    a.len = sizeof a; a.family = ORBIS_NET_AF_INET; a.port = sceNetHtons(PC_PORT);
+    if (l < 0 || sceNetBind(l, (OrbisNetSockaddr *)&a, sizeof a) < 0 || sceNetListen(l, 4) < 0) {
+        svlog("Pi guest port %d: listen failed\n", PC_PORT);
+        return 0;
+    }
+    for (;;) {
+        SockIn from; OrbisNetSocklen_t fl = sizeof from;
+        int s = sceNetAccept(l, (OrbisNetSockaddr *)&from, &fl);
+        if (s < 0) { sceKernelUsleep(100000); continue; }
+        if (!g_hosting) { sceNetSocketClose(s); continue; }   // the Pi retries in 2 s
+        sceNetSetsockopt(s, 6 /* IPPROTO_TCP */, 1 /* TCP_NODELAY */, &one, sizeof one);
+        OrbisPthread th;
+        scePthreadCreate(&th, NULL, pi_guest, (void *)(intptr_t)s, "svbridge_pi");
+    }
 }
 
 static void close_link(void) {
@@ -501,6 +571,8 @@ static int h_RoomSendData(void *self, const PacketHeader *h, uint8_t *payload, i
     for (int i = 0; i < MAX_GUESTS; i++)
         if (M_guest[i].active && M_guest[i].id == h->to) {
             if (i == SW_SLOT) return sw_send(payload, h->size);
+            int ps = g_pi_sock[i];
+            if (ps >= 0) return pi_send(ps, payload, h->size);
             uint8_t slot = i; return send_frame2(&slot, 1, payload, h->size);
         }
     return 0;
@@ -537,7 +609,11 @@ static int h_RoomsLeave(void) {
     g_sw_room = 0;
     close_link();
     clear_queue();
-    if (was_hosting) for (int i = 0; i < MAX_GUESTS; i++) M_guest[i].active = 0;
+    if (was_hosting) for (int i = 0; i < MAX_GUESTS; i++) {
+        M_guest[i].active = 0;
+        int ps = g_pi_sock[i];
+        if (ps >= 0) sceNetShutdown(ps, 2);   // its reader closes it: the Pi sees the farm end
+    }
     scePthreadMutexLock(&g_evlock); ev_head = ev_tail = 0; scePthreadMutexUnlock(&g_evlock);
     return 0;
 }
@@ -704,9 +780,10 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     read_config();
     M_host = (Member){HOST_ACCOUNT, 1, "PC", 1};
     M_me = (Member){0x50533450ULL /* "PS4P" */, 2, "PS4", 1};   // id 2 as a guest; 1 when hosting (see Create)
-    for (int i = 0; i < MAX_GUESTS; i++) M_guest[i] = (Member){GUEST_ACCOUNT | i, (uint16_t)(2 + i), "", 0};
+    for (int i = 0; i < MAX_GUESTS; i++) M_guest[i] = (Member){GUEST_ACCOUNT | i, (uint16_t)(2 + i), "", 0}, g_pi_sock[i] = -1;
     svlog("svbridge %x loaded\n", g_pluginVersion);
     OrbisPthread th;
+    scePthreadCreate(&th, NULL, pi_listen, NULL, "svbridge_pil");
     scePthreadCreate(&th, NULL, install, NULL, "svbridge_install");
     return 0;
 }

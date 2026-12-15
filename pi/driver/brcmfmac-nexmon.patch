@@ -1,0 +1,239 @@
+diff -ruN -x '.*' -x '*.mod.c' a/brcmfmac/cfg80211.c brcmfmac/cfg80211.c
+--- a/brcmfmac/cfg80211.c	2026-12-14 17:15:39.618768753 +0100
++++ b/brcmfmac/cfg80211.c	2026-12-14 22:07:15.878002937 +0100
+@@ -908,71 +908,74 @@
+ static struct wireless_dev *brcmf_mon_add_vif(struct wiphy *wiphy,
+ 					      const char *name)
+ {
++	/* NEXMON: same as brcmf_apsta_add_vif(AP), but attached as monitor;
++	 * the firmware sends radiotap frames on this 2nd interface
++	 */
+ 	struct brcmf_cfg80211_info *cfg = wiphy_to_cfg(wiphy);
++	struct brcmf_if *ifp = netdev_priv(cfg_to_ndev(cfg));
++	struct brcmf_pub *drvr = cfg->pub;
+ 	struct brcmf_cfg80211_vif *vif;
+-	struct net_device *ndev;
+-	struct brcmf_if *ifp;
+ 	int err;
+ 
+-	if (cfg->pub->mon_if) {
+-		err = -EEXIST;
+-		goto err_out;
+-	}
++	if (brcmf_cfg80211_vif_event_armed(cfg))
++		return ERR_PTR(-EBUSY);
+ 
+ 	vif = brcmf_alloc_vif(cfg, NL80211_IFTYPE_MONITOR);
+-	if (IS_ERR(vif)) {
+-		err = PTR_ERR(vif);
+-		goto err_out;
+-	}
++	if (IS_ERR(vif))
++		return (struct wireless_dev *)vif;
+ 
+-	ndev = alloc_netdev(sizeof(*ifp), name, NET_NAME_UNKNOWN, ether_setup);
+-	if (!ndev) {
+-		err = -ENOMEM;
+-		goto err_free_vif;
++	brcmf_cfg80211_arm_vif_event(cfg, vif);
++	err = brcmf_cfg80211_request_ap_if(ifp);
++	if (err) {
++		brcmf_cfg80211_arm_vif_event(cfg, NULL);
++		goto fail;
++	}
++	err = brcmf_cfg80211_wait_vif_event(cfg, BRCMF_E_IF_ADD,
++					    BRCMF_VIF_EVENT_TIMEOUT);
++	brcmf_cfg80211_arm_vif_event(cfg, NULL);
++	if (!err) {
++		bphy_err(drvr, "timeout occurred\n");
++		err = -EIO;
++		goto fail;
+ 	}
+-	ndev->type = ARPHRD_IEEE80211_RADIOTAP;
+-	ndev->ieee80211_ptr = &vif->wdev;
+-	ndev->needs_free_netdev = true;
+-	ndev->priv_destructor = brcmf_cfg80211_free_netdev;
+-	SET_NETDEV_DEV(ndev, wiphy_dev(cfg->wiphy));
+-
+-	ifp = netdev_priv(ndev);
+-	ifp->vif = vif;
+-	ifp->ndev = ndev;
+-	ifp->drvr = cfg->pub;
+ 
+-	vif->ifp = ifp;
+-	vif->wdev.netdev = ndev;
++	ifp = vif->ifp;
++	if (!ifp) {
++		bphy_err(drvr, "no if pointer provided\n");
++		err = -ENOENT;
++		goto fail;
++	}
+ 
++	strscpy(ifp->ndev->name, name, sizeof(ifp->ndev->name));
++	ifp->ndev->type = ARPHRD_IEEE80211_RADIOTAP;
+ 	err = brcmf_net_mon_attach(ifp);
+ 	if (err) {
+-		brcmf_err("Failed to attach %s device\n", ndev->name);
+-		free_netdev(ndev);
+-		goto err_free_vif;
++		bphy_err(drvr, "Registering netdevice failed\n");
++		free_netdev(ifp->ndev);
++		goto fail;
+ 	}
+ 
+-	cfg->pub->mon_if = ifp;
++	return &ifp->vif->wdev;
+ 
+-	return &vif->wdev;
+-
+-err_free_vif:
++fail:
+ 	brcmf_free_vif(vif);
+-err_out:
+ 	return ERR_PTR(err);
+ }
+ 
+-static int brcmf_mon_del_vif(struct wiphy *wiphy, struct wireless_dev *wdev)
++static int brcmf_cfg80211_set_monitor_channel(struct wiphy *wiphy,
++					      struct net_device *dev,
++					      struct cfg80211_chan_def *chandef)
+ {
++	/* NEXMON: the monitor listens on the firmware's channel */
+ 	struct brcmf_cfg80211_info *cfg = wiphy_to_cfg(wiphy);
+-	struct net_device *ndev = wdev->netdev;
+-
+-	ndev->netdev_ops->ndo_stop(ndev);
++	struct brcmf_if *ifp = netdev_priv(cfg_to_ndev(cfg));
++	u16 chanspec = chandef_to_chanspec(&cfg->d11inf, chandef);
++	int err = brcmf_fil_iovar_int_set(ifp, "chanspec", chanspec);
+ 
+-	brcmf_net_detach(ndev, true);
+-
+-	cfg->pub->mon_if = NULL;
+-
+-	return 0;
++	if (err < 0)
++		bphy_err(cfg->pub, "Set Channel failed: chspec=%d, %d\n",
++			 chanspec, err);
++	return err;
+ }
+ 
+ static struct wireless_dev *brcmf_cfg80211_add_iface(struct wiphy *wiphy,
+@@ -1324,7 +1327,6 @@
+ 	case NL80211_IFTYPE_MESH_POINT:
+ 		return -EOPNOTSUPP;
+ 	case NL80211_IFTYPE_MONITOR:
+-		return brcmf_mon_del_vif(wiphy, wdev);
+ 	case NL80211_IFTYPE_STATION:
+ 	case NL80211_IFTYPE_AP:
+ 		return brcmf_cfg80211_del_apsta_iface(wiphy, wdev);
+@@ -4857,7 +4859,6 @@
+ 	ie = (struct brcmf_tlv *)vndr_ie_buf;
+ 	while (ie) {
+ 		if (ie->id != WLAN_EID_VENDOR_SPECIFIC)
+-			goto next;
+ 		vndrie = (struct brcmf_vs_tlv *)ie;
+ 		/* len should be bigger than OUI length + one */
+ 		if (vndrie->len < (VS_IE_FIXED_HDR_LEN - TLV_HDR_LEN + 1)) {
+@@ -6167,6 +6168,7 @@
+ static struct cfg80211_ops brcmf_cfg80211_ops = {
+ 	.add_virtual_intf = brcmf_cfg80211_add_iface,
+ 	.del_virtual_intf = brcmf_cfg80211_del_iface,
++	.set_monitor_channel = brcmf_cfg80211_set_monitor_channel,
+ 	.change_virtual_intf = brcmf_cfg80211_change_iface,
+ 	.scan = brcmf_cfg80211_scan,
+ 	.set_wiphy_params = brcmf_cfg80211_set_wiphy_params,
+@@ -6548,6 +6550,8 @@
+ 			    GFP_KERNEL);
+ 		if (!conn_info->req_ie)
+ 			conn_info->req_ie_len = 0;
++		print_hex_dump(KERN_INFO, "LDN assoc_req_ie: ", DUMP_PREFIX_NONE,
++			       16, 1, conn_info->req_ie, conn_info->req_ie_len, false);
+ 	} else {
+ 		conn_info->req_ie_len = 0;
+ 		conn_info->req_ie = NULL;
+@@ -6690,6 +6694,7 @@
+ 			conn_params.status = WLAN_STATUS_AUTH_TIMEOUT;
+ 			bphy_err(ifp->drvr, "connect failed: event %u status %u reason %u\n",
+ 				 e->event_code, e->status, e->reason);
++			brcmf_get_assoc_ies(cfg, ifp); /* LDN debug */
+ 		}
+ 		conn_params.links[0].bssid = profile->bssid;
+ 		conn_params.req_ie = conn_info->req_ie;
+diff -ruN -x '.*' -x '*.mod.c' a/brcmfmac/common.c brcmfmac/common.c
+--- a/brcmfmac/common.c	2026-12-14 17:15:39.618768753 +0100
++++ b/brcmfmac/common.c	2026-12-14 17:29:31.664844087 +0100
+@@ -186,6 +186,11 @@
+ 
+ 	brcmf_dbg(TRACE, "Enter\n");
+ 
++	/* NEXMON: the 7.45.41.46 firmware has its CLM built in and traps on
++	 * the newer clm_blob shipped by firmware-brcm80211
++	 */
++	return 0;
++
+ 	err = brcmf_bus_get_blob(bus, &fw, BRCMF_BLOB_CLM);
+ 	if (err || !fw) {
+ 		brcmf_info("no clm_blob available (err=%d), device may have limited channels available\n",
+diff -ruN -x '.*' -x '*.mod.c' a/brcmfmac/core.c brcmfmac/core.c
+--- a/brcmfmac/core.c	2026-12-14 17:15:39.618768753 +0100
++++ b/brcmfmac/core.c	2026-12-14 17:33:14.777059165 +0100
+@@ -717,7 +717,7 @@
+ 		return -EEXIST;
+ 	}
+ 
+-	monitor = 3;
++	monitor = 2; /* NEXMON: MONITOR_RADIOTAP */
+ 	err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_MONITOR, monitor);
+ 	if (err)
+ 		bphy_err(drvr, "BRCMF_C_SET_MONITOR error (%d)\n", err);
+@@ -742,18 +742,10 @@
+ 	return err;
+ }
+ 
+-static netdev_tx_t brcmf_net_mon_start_xmit(struct sk_buff *skb,
+-					    struct net_device *ndev)
+-{
+-	dev_kfree_skb_any(skb);
+-
+-	return NETDEV_TX_OK;
+-}
+-
+ static const struct net_device_ops brcmf_netdev_ops_mon = {
+ 	.ndo_open = brcmf_net_mon_open,
+ 	.ndo_stop = brcmf_net_mon_stop,
+-	.ndo_start_xmit = brcmf_net_mon_start_xmit,
++	.ndo_start_xmit = brcmf_netdev_start_xmit, /* NEXMON: firmware injects radiotap frames */
+ };
+ 
+ int brcmf_net_mon_attach(struct brcmf_if *ifp)
+@@ -766,10 +758,16 @@
+ 
+ 	ndev = ifp->ndev;
+ 	ndev->netdev_ops = &brcmf_netdev_ops_mon;
++	/* NEXMON: firmware interface like brcmf_net_attach (tx headroom, works, freeing the vif) */
++	ndev->needed_headroom += drvr->hdrlen;
++	INIT_WORK(&ifp->multicast_work, _brcmf_set_multicast_list);
++	INIT_WORK(&ifp->ndoffload_work, _brcmf_update_ndtable);
+ 
+ 	err = cfg80211_register_netdevice(ndev);
+ 	if (err)
+ 		bphy_err(drvr, "Failed to register %s device\n", ndev->name);
++	else
++		ndev->priv_destructor = brcmf_cfg80211_free_netdev;
+ 
+ 	return err;
+ }
+diff -ruN -x '.*' -x '*.mod.c' a/brcmfmac/feature.c brcmfmac/feature.c
+--- a/brcmfmac/feature.c	2026-12-14 17:15:39.627198212 +0100
++++ b/brcmfmac/feature.c	2026-12-14 17:25:11.628355157 +0100
+@@ -352,6 +352,9 @@
+ 
+ 	brcmf_fwvid_feat_attach(ifp);
+ 
++	/* NEXMON: patched firmware does monitor mode with radiotap and injection */
++	ifp->drvr->feat_flags |= BIT(BRCMF_FEAT_MONITOR) | BIT(BRCMF_FEAT_MONITOR_FLAG);
++
+ 	if (drvr->settings->feature_disable) {
+ 		brcmf_dbg(INFO, "Features: 0x%02x, disable: 0x%02x\n",
+ 			  ifp->drvr->feat_flags,

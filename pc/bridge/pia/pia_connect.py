@@ -264,9 +264,12 @@ def _build_session_station(constant_id, variable_id, ip, port, station_index,
 
 def build_session_update(join, host_constant_id, host_var, host_ip, host_name,
                          *, host_player_id=DEFAULT_PLAYER_ID, sequence_id=1,
-                         host_token=b"\x00" * 32, update_sequence=0):
-    """The leader's Session type-5 update, Pia 6.39: a one-fragment 7-byte header, leader first."""
-    if not join or not join.get("players"):
+                         host_token=b"\x00" * 32, update_sequence=0, guests=None, indices=None):
+    """The leader's Session type-5 update, Pia 6.39: a one-fragment 7-byte header, leader first.
+    `guests`: every seated guest's parsed join in station-index order (index 1, 2, ...); default [join].
+    `indices`: each guest's own station index (the one its join response gave it); default 1, 2, ..."""
+    guests = list(guests) if guests is not None else [join]
+    if not guests or not all(g and g.get("players") for g in guests):
         raise ValueError("a parsed Session join with at least one player is required")
     host_constant_id = _constant_id8(host_constant_id)
     host_var = _vid(host_var)
@@ -274,25 +277,25 @@ def build_session_update(join, host_constant_id, host_var, host_ip, host_name,
     host_station = _build_session_station(
         host_constant_id, host_var, host_ip, 12345, 0, 0, bytes(host_token).ljust(32, b"\x00"),
         1, 1, [host_player])
-    guest_station = _build_session_station(
-        join["source_constant_id"], join["source_var"], join["ip"], join["port"], 1, 1,
-        join["identification_token"], join["num_players"], join["num_participants"],
-        join["players"])
+    guest_stations = b"".join(_build_session_station(
+        g["source_constant_id"], g["source_var"], g["ip"], g["port"], i, i,
+        g["identification_token"], g["num_players"], g["num_participants"],
+        g["players"]) for i, g in zip(indices or range(1, len(guests) + 1), guests))
     # [type, sequence:u16, fragment count, fragment index, offset:u16]. The sequence rides at +1 and
     # +21: a host's second update differs from its first there alone.
     out = bytearray.fromhex("05000001000003")
     out[1:3] = (update_sequence & 0xFFFF).to_bytes(2, "big")
     out += host_constant_id
     out += host_var.to_bytes(2, "big")
-    out += bytes([2, 0])  # two stations, no departed stations
+    out += bytes([1 + len(guests), 0])  # stations, no departed stations
     out += (sequence_id & 0xFFFF).to_bytes(2, "big")
     out += (update_sequence & 0xFFFF).to_bytes(2, "big")
     out += b"\x00" * 4  # 6.39 reserved
-    out += host_station + guest_station
+    out += host_station + guest_stations
     return bytes(out)
 
 
-def build_session_join_response(join, host_constant_id, host_var, random4):
+def build_session_join_response(join, host_constant_id, host_var, random4, station_index=1):
     random4 = bytes(random4)
     if len(random4) != 4:
         raise ValueError("Session join response random value must be four bytes")
@@ -303,7 +306,7 @@ def build_session_join_response(join, host_constant_id, host_var, random4):
             + _constant_id8(host_constant_id) + (_vid(host_var) & 0xFFFF).to_bytes(2, "big")
             + _constant_id8(join["source_constant_id"])
             + (join["source_var"] & 0xFFFF).to_bytes(2, "big")
-            + bytes([1]) + (1).to_bytes(2, "big") + b"\x00\x00")
+            + bytes([station_index]) + station_index.to_bytes(2, "big") + b"\x00\x00")
 
 
 def build_session_leave_response(request, random4):

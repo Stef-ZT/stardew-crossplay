@@ -54,6 +54,7 @@ class GameStream:
         self.dir = os.path.join(HERE, "sv_msgs_%s_%s" % (mode, time.strftime("%Y%m%d_%H%M%S")))
         self.last_ack = 0.0
         self.ack_pending = False
+        self.started = False       # delivered anything yet (an INIT frame may move the stream start until then)
 
     def on_frame(self, payload):
         """-> list of complete Stardew messages."""
@@ -66,7 +67,14 @@ class GameStream:
             return []
         out = []
         self.ack_pending = True
+        if rl.flagsA == reliable.FLAGSA_INIT and not self.started and rl.seq != self.link.recv_next:
+            # A Switch that knew this station before (same radio MAC) opens its stream where the old one ended
+            # (seen: 0x0111), not at 0xFFF0: start there, keep what already arrived after it.
+            log("  the peer opens its game stream at seq %#06x" % rl.seq)
+            self.link.recv_next = rl.seq
+            self.link.recv_buf = {k: v for k, v in self.link.recv_buf.items() if not reliable._seq_lt(k, rl.seq)}
         for chunk in self.link.on_data(rl.seq, rl.payload):
+            self.started = True
             self.partial += chunk[1:]
             if chunk[:1] == b"\x01":
                 out.append(bytes(self.partial)); self.partial.clear()
@@ -236,12 +244,12 @@ class PiaLink:
         return hdr, msgs
 
 
-def udp_socket():
+def udp_socket(bind_ip="0.0.0.0"):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)   # Windows default overflows on a 64-frame window
-    s.bind(("0.0.0.0", PIA_PORT))
+    s.bind((bind_ip, PIA_PORT))
     s.setblocking(False)
     return s
 
@@ -276,6 +284,9 @@ def frame_out(sock, msg):
     sock.setblocking(False)
 
 
+RF_JOIN_PORT = 24646                       # rf_join.py on the Pi: the PC's game frames for a Switch farm on the air
+
+
 def find_switch(timeout=15):
     """A Switch hosting co-op under ldn_mitm answers an ldn_mitm Scan broadcast on port 11452."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -305,23 +316,52 @@ def find_switch(timeout=15):
     return None
 
 
-def run_join(host_ip, seconds, bridge_port=None):
+def pipe(a, b):
+    """The Pi's radio (rf_join.py) runs the Pia join itself: just carry the game's frames both ways."""
+    a.setblocking(True); b.setblocking(True)
+    while True:
+        for s in select.select([a, b], [], [])[0]:
+            try:
+                chunk = s.recv(65536)
+            except OSError:
+                chunk = b""
+            if not chunk:
+                log("the %s closed the connection" % ("PC game" if s is a else "Pi"))
+                return
+            (b if s is a else a).sendall(chunk)
+
+
+def run_join(host_ip, seconds, bridge_port=None, ssid=None, our_mac=None, game_sock=None, stop=None,
+             bind_ip="0.0.0.0", name="PC"):
+    """ssid/our_mac given (rf_join.py on the Pi): seat straight away over the radio, no ldn_mitm relay."""
     rec = Capture("join")
     protocols, app_ver, token = load_params()
-    game_sock = wait_for_game(bridge_port) if bridge_port else None
+    if game_sock is None and bridge_port:
+        game_sock = wait_for_game(bridge_port)
     if host_ip == "auto":
         host_ip = find_switch()
         if host_ip is None:
             log("no Switch answered: open the farm to co-op on the Switch (ldn_mitm on), same network")
             return
+    if ssid is None and game_sock is not None:
+        try:
+            pi = socket.create_connection((host_ip, RF_JOIN_PORT), timeout=1.5)
+        except OSError:
+            pi = None
+        if pi is not None:
+            log("%s is a Pi radio bridge: it joins the Switch over the air" % host_ip)
+            pi.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            return pipe(game_sock, pi)
     me = pia_tap.local_ip_for(host_ip)
     # Fresh id per run: a host refuses an id it still holds from an earlier run (seen: result 0x0e).
-    our_mac, our_var = ldn_mac(me), int.from_bytes(os.urandom(2), "big") % 0xFFF0 + 2
-    log("joining %s as node 'PC' (%s)" % (host_ip, me))
-    tcp = socket.create_connection((host_ip, pia_tap.RELAY_PORT), timeout=10)
-    tcp.sendall(pia_tap.build_connect(me, "PC", 1))
-    udp = udp_socket()
-    tcp.setblocking(False)
+    our_mac, our_var = our_mac or ldn_mac(me), int.from_bytes(os.urandom(2), "big") % 0xFFF0 + 2
+    log("joining %s as node %r (%s)" % (host_ip, name, me))
+    tcp = None
+    if ssid is None:
+        tcp = socket.create_connection((host_ip, pia_tap.RELAY_PORT), timeout=10)
+        tcp.sendall(pia_tap.build_connect(me, name, 1))
+        tcp.setblocking(False)
+    udp = udp_socket(bind_ip)   # the Pi (rf_pia) binds its LAN ip: its radio Pia host holds 0.0.0.0
 
     class Joiner(pcn.ConnectionManager):
         def on_message(self, proto, payload, tick=None):
@@ -342,12 +382,16 @@ def run_join(host_ip, seconds, bridge_port=None):
     game = GameStream("join")
     st = {"link": None, "conn": None}
     t0 = time.monotonic()
+    if ssid is not None:
+        st["link"] = PiaLink(udp, ssid, me, rec)
+        st["conn"] = Joiner(our_mac, b"\0" * 6, me, host_ip, our_var=our_var,
+                            random4=os.urandom(4), log=log, join_repeat_ticks=30)
 
     def loop():
-        link = conn = None
+        link, conn = st["link"], st["conn"]
         buf = gbuf = b""
-        while time.monotonic() - t0 < seconds:
-            r, _, _ = select.select([tcp, udp] + ([game_sock] if game_sock else []), [], [], 0.01)
+        while time.monotonic() - t0 < seconds and not (stop and stop.is_set()):
+            r, _, _ = select.select([x for x in (tcp, udp, game_sock) if x is not None], [], [], 0.01)
             if game_sock is not None and game_sock in r:
                 try:
                     chunk = game_sock.recv(65536)
@@ -367,7 +411,7 @@ def run_join(host_ip, seconds, bridge_port=None):
                     link.send([item], host_ip, dst=conn.host_var, src=our_var, footer_var=conn.host_var,
                               note="game frame seq=%#06x%s" % (int.from_bytes(item[1][3:5], "big"),
                                                                " (resend)" if item[2] else ""))
-            if tcp in r:
+            if tcp is not None and tcp in r:
                 try:
                     chunk = tcp.recv(65536)
                 except BlockingIOError:
@@ -508,51 +552,56 @@ def ps4_relay(bridge_port):
     def serve():
         srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            srv.bind(("0.0.0.0", PS4_PORT)); srv.listen(1)
+            srv.bind(("0.0.0.0", PS4_PORT)); srv.listen(8)
         except OSError as e:
             log("PS4: can't listen on port %d (%s)" % (PS4_PORT, e)); return
         log("PS4: waiting for the PS4 plugin on port %d" % PS4_PORT)
-        while True:
-            ps4, frm = srv.accept()
-            ps4.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            log("PS4: plugin connected from %s" % frm[0])
-            game, buf = None, b""
-            try:
-                while True:
-                    r, _, _ = select.select([ps4] + ([game] if game else []), [], [], 1)
-                    if game in r:
-                        d = game.recv(65536)
-                        if not d:
-                            log("PS4: the PC game closed the farm connection"); break
-                        ps4.sendall(d)                       # same framing both sides: pass through
-                    if ps4 in r:
-                        d = ps4.recv(65536)
-                        if not d:
-                            log("PS4: the PS4 left"); break
-                        buf += d
-                        while len(buf) >= 4 and len(buf) >= 4 + int.from_bytes(buf[:4], "little"):
-                            n = int.from_bytes(buf[:4], "little"); f, buf = buf[4:4 + n], buf[4 + n:]
-                            if f == b"\xffLOBBY":
-                                try:
-                                    text = open(LOBBY, encoding="utf-8").read()
-                                except OSError:
-                                    text = ""                # not hosting yet: the PS4 lists no farm
-                                ps4.sendall(frame_bytes(b"\xffLOBBY\n" + text.encode("utf-8")))
-                            elif f == b"\xffJOIN":
-                                if game: game.close()
-                                game = connect_game(bridge_port)
-                                if game is None:
-                                    log("PS4: the PC game is not hosting (Co-op > Host first)"); break
-                                game.setblocking(True)
-                                log("PS4: joined the farm")
-                            elif f[:1] == b"\xff":
-                                log("PS4: unknown control frame %r" % f[:16])
-                            elif game:
-                                game.sendall(frame_bytes(f))
-            except OSError as e:
-                log("PS4: connection error %s" % e)
-            for s_ in (ps4, game):
-                if s_: s_.close()
+        while True:   # one thread per guest: the PS4 and every Pi radio console (Stardew Pi rf_pia.py)
+            threading.Thread(target=guest, args=srv.accept(), daemon=True).start()
+
+    def guest(ps4, frm):
+        ps4.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        log("guest connected from %s" % frm[0])
+        who = "PS4"   # the Stardew Pi says 0xFF'PI <switch name>' first (rf_pia.py)
+        game, buf = None, b""
+        try:
+            while True:
+                r, _, _ = select.select([ps4] + ([game] if game else []), [], [], 1)
+                if game in r:
+                    d = game.recv(65536)
+                    if not d:
+                        log("%s: the PC game closed the farm connection" % who); break
+                    ps4.sendall(d)                       # same framing both sides: pass through
+                if ps4 in r:
+                    d = ps4.recv(65536)
+                    if not d:
+                        log("%s left" % who); break
+                    buf += d
+                    while len(buf) >= 4 and len(buf) >= 4 + int.from_bytes(buf[:4], "little"):
+                        n = int.from_bytes(buf[:4], "little"); f, buf = buf[4:4 + n], buf[4 + n:]
+                        if f == b"\xffLOBBY":
+                            try:
+                                text = open(LOBBY, encoding="utf-8").read()
+                            except OSError:
+                                text = ""                # not hosting yet: the PS4 lists no farm
+                            ps4.sendall(frame_bytes(b"\xffLOBBY\n" + text.encode("utf-8")))
+                        elif f == b"\xffJOIN":
+                            if game: game.close()
+                            game = connect_game(bridge_port)
+                            if game is None:
+                                log("%s: the PC game is not hosting (Co-op > Host first)" % who); break
+                            game.setblocking(True)
+                            log("%s joined the farm" % who)
+                        elif f[:4] == b"\xffPI ":
+                            who = "Switch \"%s\" (through the Stardew Pi)" % f[4:].decode("utf-8", "replace")
+                        elif f[:1] == b"\xff":
+                            log("%s: unknown control frame %r" % (who, f[:16]))
+                        elif game:
+                            game.sendall(frame_bytes(f))
+        except OSError as e:
+            log("%s: connection error %s" % (who, e))
+        for s_ in (ps4, game):
+            if s_: s_.close()
     threading.Thread(target=serve, daemon=True).start()
     ps4_beacon()
 
@@ -750,7 +799,11 @@ def apply_lobby(info, lines):
     info[0x26a:0x26c] = (ADV_TEXT + len(text) - ldn_mitm.OFF_ADVERTISE_DATA).to_bytes(2, "little")
 
 
-def run_host(seconds, our_ip=None, bridge_port=None):
+def run_host(seconds, our_ip=None, bridge_port=None, pi_farm=None):
+    """pi_farm (Stardew Pi rf_join.py): the farm is a Switch's on the air. The Pi's radio side writes its ldn_mitm
+    NetworkInfo to that file while it scans; a guest that sits down here (the PS4) is handed to rf_join on
+    bridge_port, which joins the Switch over the radio and carries the game messages. Pia binds the LAN IP only
+    (the radio side needs port 12345 too), no PS4 'PC' role, and the Switch-learned join values are kept."""
     rec = Capture("host")
     game = GameStream("host")
     game_sock, gbuf, next_game_try = None, b"", 0.0
@@ -763,12 +816,13 @@ def run_host(seconds, our_ip=None, bridge_port=None):
     relay_udp.bind(("0.0.0.0", ldn_mitm.PORT))
     relay_tcp = socket.socket(); relay_tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     relay_tcp.bind(("0.0.0.0", ldn_mitm.PORT)); relay_tcp.listen(2)
-    udp = udp_socket()
+    udp = udp_socket(our_ip or pia_tap.local_ip_for("192.168.0.1") if pi_farm else "0.0.0.0")
     log("hosting (ssid %s). On the Switch: Co-op > Join, pick the farm." % ssid.hex())
-    if bridge_port:
+    if bridge_port and not pi_farm:
         ps4_relay(bridge_port)
 
     def set_host(me):
+        """-> False when there is no farm to offer (pi_farm: the radio has not seen one in 15 s)."""
         mac = ldn_mac(me)
         info[0x20:0x26] = mac                                   # bssid
         info[104:108] = bytes(reversed(socket.inet_aton(me)))   # nodes[0].ip (host-order)
@@ -776,10 +830,22 @@ def run_host(seconds, our_ip=None, bridge_port=None):
         info[114], info[115] = 0, 1
         info[116:149] = b"PC Host".ljust(33, b"\0")
         info[103] = max(info[103], 1)
+        if pi_farm:
+            try:
+                if time.time() - os.path.getmtime(pi_farm) > 15:
+                    return False
+                farm = open(pi_farm, "rb").read()
+            except OSError:
+                return False
+            info[0x26A:0x3EC] = farm[0x26A:0x3EC]                  # the Switch farm's advert
+            info[103] = farm[103]
+            info[116:149] = b"Switch (Pi radio)".ljust(33, b"\0")  # not "PC Host": the PS4 plugin skips that
+            return True
         try:
             apply_lobby(info, open(LOBBY, encoding="utf-8").read().split("\n"))
         except (OSError, ValueError, IndexError) as e:
             log("lobby.txt not used (%s): the Switch shows the template farm name" % e)
+        return True
 
     guest_ip = station = link = None
     host_var = int.from_bytes(os.urandom(2), "big") % 0xFFF0 + 2
@@ -834,7 +900,8 @@ def run_host(seconds, our_ip=None, bridge_port=None):
             pkt, frm = relay_udp.recvfrom(4096)
             if len(pkt) >= 12 and int.from_bytes(pkt[:4], "little") == ldn_mitm.MAGIC and pkt[4] == ldn_mitm.SCAN:
                 me = our_ip or pia_tap.local_ip_for(frm[0])
-                set_host(me)
+                if not set_host(me):
+                    continue
                 relay_udp.sendto(ldn_mitm.build(ldn_mitm.SCAN_RESP, bytes(info), compressed=False), frm)
                 log("scan from %s -> answered with the farm" % frm[0])
         if relay_tcp in r:
@@ -901,7 +968,7 @@ def run_host(seconds, our_ip=None, bridge_port=None):
                             continue
                         first = join is None
                         join, guest_var = j, j["source_var"]
-                        if first:
+                        if first and not pi_farm:
                             keep = dict(protocols=j["protocols"], app_ver=j["app_ver"].hex(),
                                         token=j["identification_token"].hex(), raw=p.hex())
                             json.dump(keep, open(PARAMS, "w"), indent=1)
@@ -948,6 +1015,8 @@ def main():
                     help="relay for the PC game (SMAPI Stardew Crossplay mod): --join listens on 127.0.0.1:24643, "
                          "--host connects to the hosted farm on 127.0.0.1:24644")
     ap.add_argument("--our-ip", help="force our LAN IP in host mode (default: auto)")
+    ap.add_argument("--pi-farm", metavar="FILE", help="--host on the Stardew Pi: offer the Switch farm the radio "
+                    "sees (rf_join.py writes FILE) and hand a guest to rf_join on port %d" % RF_JOIN_PORT)
     ap.add_argument("--seconds", type=float, default=180)
     ap.add_argument("--log", metavar="FILE", help="write all output to FILE instead of the console")
     ap.add_argument("--capture", action="store_true", help="save every packet and message (debugging)")
@@ -959,7 +1028,10 @@ def main():
     if a.ps4host:
         run_ps4host()
     elif a.host:
-        run_host(a.seconds if not a.bridge or a.seconds != 180 else 10 ** 9, a.our_ip, 24644 if a.bridge else None)
+        if a.pi_farm:
+            run_host(10 ** 9, a.our_ip, RF_JOIN_PORT, a.pi_farm)
+        else:
+            run_host(a.seconds if not a.bridge or a.seconds != 180 else 10 ** 9, a.our_ip, 24644 if a.bridge else None)
     elif a.join:
         run_join(a.join, a.seconds if not a.bridge or a.seconds != 180 else 10 ** 9,
                  24643 if a.bridge else None)

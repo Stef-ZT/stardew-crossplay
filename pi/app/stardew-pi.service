@@ -1,0 +1,12 @@
+[Unit]
+Description=Stardew Pi: Switch / PC / PS4 crossplay over the Pi's radio (status page on port 1970)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=@BASE@/venv/bin/python @BASE@/piauto.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
