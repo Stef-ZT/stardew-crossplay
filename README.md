@@ -13,7 +13,7 @@ The PS4 needs to be modded (homebrew-enabled). The Switch too, unless you use a 
     Pi 3 Model B next to it. This works for Switch 1 and Switch 2.
 - **PS4:** a [GoldHEN](https://github.com/GoldHEN/GoldHEN) plugin.
 
-Version 0.2.0 (beta).
+Version v0.2.0 (beta).
 
 ## Requirements
 
@@ -36,7 +36,7 @@ busy talking to the Switch consoles.
 ### PC
 
 1. Install SMAPI.
-2. Download `StardewCrossplay-0.2.0.zip` from [Releases](../../releases) and unzip it into the game's `Mods` folder.
+2. Download `StardewCrossplay-v0.2.0.zip` from [Releases](../../releases) and unzip it into the game's `Mods` folder.
    The download already includes Python, so you don't need to install anything else.
 3. Allow the bridge through the Windows firewall. Open PowerShell as administrator and run these two commands once:
    ```
