@@ -6,12 +6,12 @@ farm, and the others join it from the normal Co-op menu.
 The PS4 needs to be modded (homebrew-enabled). The Switch too, unless you use a Raspberry Pi.
 
 - **PC:** a SMAPI mod with a small bridge program.
+- **PS4:** a [GoldHEN](https://github.com/GoldHEN/GoldHEN) plugin.
 - **Switch:** the game itself is not modded. You have two options:
   - **ldn_mitm:** a homebrew-enabled Switch runs [ldn_mitm](https://github.com/DefenderOfHyrule/ldn_mitm), which turns
     local wireless play into network play.
   - **Raspberry Pi:** the Switch stays completely unmodded and plays over its normal local wireless with a Raspberry
     Pi 3 Model B next to it. This works for Switch 1 and Switch 2.
-- **PS4:** a [GoldHEN](https://github.com/GoldHEN/GoldHEN) plugin.
 
 Version v0.2.0 (beta).
 
