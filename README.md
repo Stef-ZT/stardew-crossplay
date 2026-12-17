@@ -21,12 +21,12 @@ You don't need all three devices. Any two work (PC and Switch, PC and PS4, or Sw
 also play together. Each device you want to use needs the following:
 
 - **PC:** Windows, Stardew Valley 1.6.15 (tested with the GOG version) and [SMAPI](https://smapi.io) 4.5.2 or newer.
+- **PS4:** GoldHEN, and Stardew Valley 1.66. Tested with the European version (CUSA26625).
 - **Switch:** Stardew Valley 1.6.15.13, and either Atmosphère with ldn_mitm or a Raspberry Pi. Tested with
   [DefenderOfHyrule's ldn_mitm](https://github.com/DefenderOfHyrule/ldn_mitm) 1.22.0 and ldnmitm_config 2.2.0.
 - **Raspberry Pi** (only for an unmodded Switch): a Raspberry Pi 3 Model B (other models have a different Wi-Fi chip
   and don't work as of right now), a microSD card of 8 GB or more, its power supply, an Ethernet cable to your
   router, and `prod.keys` dumped from your own Switch.
-- **PS4:** GoldHEN, and Stardew Valley 1.66. Tested with the European version (CUSA26625).
 
 All devices must be connected to the same network. The Raspberry Pi must be connected by cable, because its Wi-Fi is
 busy talking to the Switch consoles.
